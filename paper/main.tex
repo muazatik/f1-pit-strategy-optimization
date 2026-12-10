@@ -1,0 +1,169 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\graphicspath{{figures/}{./}{../figures/}}
+\DeclareMathOperator*{\argmin}{arg\,min}
+
+\begin{document}
+
+\title{Optimal Pit-Stop Strategy in Formula~1: A Convex Tyre Model, Shortest-Path Dynamic Programming and a Safety-Car MDP}
+
+\author{\IEEEauthorblockN{Student Name}
+\IEEEauthorblockA{Department of Computer Engineering\\
+Optimization Theory, Term Project\\
+email@university.edu}}
+
+\maketitle
+
+\begin{abstract}
+Choosing when to change tyres is one of the few decisions a Formula~1 team can still optimise during a race. We cast it as an optimisation problem and match the methods to its structure. From 60 dry races of 2022--2024 (about 66{,}000 timed laps and 2{,}300 pit stops from an Ergast-schema public data set) we estimate, per race, a lap-time model with fuel burn-off and quadratic tyre degradation by bounded least squares (a convex QP), together with the pit-lane time loss and a tyre-life limit. The deterministic strategy problem is a shortest-path integer programme on a directed acyclic graph, solved exactly by dynamic programming (DP), verified by a mixed-integer linear programme (MILP) and compared with a genetic algorithm (GA). Safety-car periods, which make stops cheaper, are modelled by a Markov chain estimated from historical logs, giving a finite-horizon Markov decision process (MDP). DP and MILP agree to $10^{-10}$\,s, DP is about 30$\times$ faster, and the GA finds the optimum in 99\% of runs. The adaptive MDP policy saves 0.21\,s per race over the best fixed plan at historical safety-car rates and 1.6\,s at sixteen times that rate. Model-optimal plans use fewer stops than winners did (1.3 vs.\ 2.0), exposing what the model omits: tyre compounds, traffic and track position.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Formula~1, pit-stop strategy, integer programming, dynamic programming, Markov decision process, convex least squares
+\end{IEEEkeywords}
+
+\section{Introduction}
+In Formula~1 a car cannot finish a race on one set of tyres without losing a large amount of time, because rubber wears and lap time grows with tyre age; but every stop costs about 20--25\,s in the pit lane. The team must therefore decide \emph{how many} stops to make and \emph{on which laps}, and must be ready to change plans when a safety car (SC) neutralises the race and a stop becomes cheaper. This is a small combinatorial optimisation problem under uncertainty, which makes it a good vehicle for studying how problem structure drives method choice.
+
+\textbf{Contributions.} (i) We formulate the strategy problem as an integer programme and show that, under a convex tyre-wear model, it is a shortest-path problem solvable exactly in $O(N L_{\max})$ time. (ii) We estimate all model parameters from real race data for 60 races, using a bounded least-squares fit that is a convex QP. (iii) We extend the model to random SC periods as a finite-horizon MDP and quantify the value of reacting to SCs rather than following a fixed plan. (iv) We compare exact (DP, MILP) and heuristic (GA) solvers in quality and runtime, and compare model-optimal plans with the strategies the race winners actually ran. All code that produces every number and figure is released.
+
+\section{Related Work}
+Race-strategy optimisation has been studied with simulation and with optimisation. Bekker and Lotz planned Formula~1 strategies with discrete-event simulation \cite{bekker2009}. Heilmeier et al.\ built a Monte-Carlo race simulator that propagates probabilistic effects such as SCs and tyre degradation \cite{heilmeier2020mc} and later trained neural networks to take pit decisions \cite{heilmeier2020vse}. Tulabandhula and Rudin studied predictive analytics for tyre changes and yellow flags in NASCAR \cite{tulabandhula2014}. These works mostly search a large simulator; here we instead keep the model deliberately small so that the structure is exploitable: the deterministic problem is solved to proven optimality, and the stochastic extension is an exactly solvable MDP \cite{puterman1994,bertsekas2017}. Dynamic programming goes back to Bellman \cite{bellman1957}.
+
+\section{Problem Formulation}
+\subsection{Race model}
+A race has $N$ laps. A strategy is a set of stop laps $\mathcal{S}=\{s_1<\dots<s_k\}\subset\{1,\dots,N-1\}$; a stop \emph{after} lap $s_i$ resets tyre age to~1 on lap $s_i+1$. For driver $d$ on lap $n$ with tyre age $a$ the lap time is modelled as
+\begin{equation}
+t_{d,n}=c_d+\phi\,n+d_1 a+d_2 a^2,\qquad \phi<0,\; d_1,d_2\ge 0,
+\label{eq:lap}
+\end{equation}
+where $c_d$ is a driver/car pace constant, $\phi n$ the fuel burn-off, and $d_1a+d_2a^2$ the tyre-degradation loss $g(a)$. Each stop costs a pit loss $P$ seconds, reduced to $\rho P$ if it occurs under an SC. The tyre cannot exceed age $L_{\max}$, and at least one stop is required (a proxy for the two-compound rule, since compounds are not in the data).
+
+\subsection{Deterministic problem}
+Because $c_d$ and $\phi n$ are identical for all strategies, minimising race time reduces to minimising tyre-loss plus pit-loss. With $s_0=0$, $s_{k+1}=N$ and $G(L)=\sum_{a=1}^{L}g(a)$,
+\begin{align}
+\min_{k,\;s_1<\dots<s_k}\;& \sum_{i=0}^{k} G(s_{i+1}-s_i)+kP \label{eq:obj}\\
+\text{s.t. }& s_{i+1}-s_i\le L_{\max},\; i=0,\dots,k,\qquad k\ge1. \label{eq:cons}
+\end{align}
+This is an integer programme (nonlinear objective in integer stint lengths, but $G$ is convex and increasing). Introducing a binary arc variable $x_{ij}$ for ``a stint covers laps $i{+}1..j$'' with cost $w_{ij}=G(j-i)+P\,\mathbb{1}[i>0]$ gives the equivalent \emph{shortest-path} MILP
+\begin{align}
+\min_x\ & \sum_{(i,j)} w_{ij}x_{ij}\quad \text{s.t. } \sum_{j}x_{ij}-\sum_{h}x_{hi}=\begin{cases}1&i=0\\-1&i=N\\0&\text{else}\end{cases},\nonumber\\
+& x_{0N}=0,\; x_{ij}\in\{0,1\},\; j-i\le L_{\max}.
+\end{align}
+The flow constraints form a network matrix, which is totally unimodular, so the LP relaxation is integral and the problem is a shortest path on a DAG with $O(NL_{\max})$ arcs (the $k\ge1$ rule is imposed by deleting arc $(0,N)$).
+
+\subsection{Stochastic problem (safety car)}
+SC status $c_n\in\{0,1\}$ follows a Markov chain with start probability $p=P(c_{n+1}=1\mid c_n=0)$ and end probability $q=P(c_{n+1}=0\mid c_n=1)=1/\bar{D}$, where $\bar D$ is the mean SC duration. A stop after lap $n$ costs $P\rho^{c_n}$. The decision at the end of lap $n$ is a function of the state $(n,a,u,c)$, where $u\in\{0,1\}$ records whether a stop has been made. The Bellman recursion is
+\begin{equation}
+V_n(a,u,c)=g(a)+\min\Big\{\mathbb{E}_{c'}V_{n+1}(a{+}1,u,c'),\;P\rho^{c}+\mathbb{E}_{c'}V_{n+1}(1,1,c')\Big\},
+\end{equation}
+with $V_N(a,u,c)=g(a)$ if $u=1$ and $+\infty$ otherwise, and $V_n=+\infty$ for $a>L_{\max}$. This is a finite-horizon MDP with $2\cdot2\cdot N L_{\max}$ states.
+
+\textbf{Class of the problem.} Parameter estimation: convex QP (bounded linear least squares). Deterministic strategy: integer / shortest-path (polynomially solvable). Stochastic strategy: finite-horizon MDP (polynomial in the state space).
+
+\section{Method}
+\textbf{Parameter estimation.} For each race, clean laps (not lap~1, in-laps, out-laps, SC/VSC laps, or slower than $1.07\times$ the 10th-percentile lap) are demeaned within driver to remove $c_d$, and $(\phi,d_1,d_2)$ solve the bounded least-squares problem $\min\|y-X\theta\|^2$ s.t.\ $\theta\in[-0.12,-0.005]\times[0,0.3]\times[0,0.01]$ with the trust-region-reflective solver in SciPy \cite{virtanen2020}; this is a convex QP \cite{boyd2004}. The non-negativity bounds keep $g$ convex and monotone, which the shortest-path reduction needs, and also resolve the collinearity of lap number and tyre age within a stint. Pit loss $P$ is the median over green-flag stops of in-lap plus out-lap time minus twice the field-median time of non-stopping cars on the same laps (a measure that remains valid under SCs); $\rho$ is the ratio of the pooled medians for SC and green stops. $L_{\max}$ is the 98th percentile of observed stint length, raised to $\lceil N/2\rceil$ if needed so that a one-stop plan is feasible.
+
+\textbf{Solvers.} (1) \emph{DP}: forward shortest-path over stop laps with a stop-made flag, $O(NL_{\max})$. (2) \emph{MILP}: the arc formulation above solved with HiGHS \cite{huangfu2018}. (3) \emph{GA}: chromosome = list of 1--3 stop laps, one-point crossover, shift/insert/delete mutation, population 60, 150 generations, three seeds \cite{goldberg1989}. (4) \emph{SC-aware open loop}: since expected pit loss at lap $n$ is $P\,(1-\pi_n(1-\rho))$ with $\pi_n$ the marginal SC probability of the chain, the best fixed plan under SC uncertainty is again a DP with lap-dependent stop costs. (5) \emph{MDP}: backward induction giving a policy that reacts to SC status. Solvers (1)--(3) address the same problem and serve as a mutual check; (4)--(5) address the stochastic problem.
+
+\section{Experimental Setup}
+\textbf{Data.} The Kaggle data set ``Formula~1 World Championship'' is derived from the Ergast database. Kaggle downloads require an account, so we used the openly licensed (CC0) mirror \texttt{TracingInsights/RaceData}, which provides the same tables (\texttt{lap\_times}, \texttt{pit\_stops}, \texttt{races}, \texttt{results}, \texttt{safety\_cars}, \texttt{virtual\_safety\_cars}) with the same schema, extended to 2026. We use 2022--2024 (the current regulation era). Races without enough clean laps, wet races (clean-lap spread $>10\%$) and races with implausible pit loss ($>30$\,s, red flags) are dropped, leaving 60 races. SC statistics use 2018--2024: 116 SC deployments, start probability $p=0.013$ per lap, mean duration $\bar D=5.2$ laps. Tyre compound is \emph{not} in the data.
+
+\textbf{Evaluation.} For each race we compute expected race cost by Monte Carlo (20{,}000 SC trajectories, common random numbers across strategies). Baselines: (a) fixed one-stop at mid-race, (b) fixed two-stop at thirds, (c) the strategy actually used by the race winner (replayed under the fitted model, without tyre-life cap), (d) the deterministic-optimal plan executed open loop. Hardware: AMD Ryzen 9 9900X, 64\,GB RAM, Windows~11, Python~3.13, SciPy~1.18, single thread. Seed 42. The full pipeline (\texttt{run\_all.py}) runs in about one minute.
+
+\section{Results and Discussion}
+\subsection{Fitted model}
+Table~\ref{tab:params} summarises the 60 fits. The mean residual RMSE of 0.60\,s per lap is of the order of traffic and driver variation. Degradation is almost linear ($d_2\approx0$), with a median $d_1$ of 0.04\,s per lap of tyre age; 12\% of races have $d_1<10^{-3}$, i.e.\ no detectable wear in the pooled data, an effect of mixing compounds. Mean pit loss is 22.7\,s, and a stop under an SC costs only $\rho=0.83$ of that.
+
+\begin{table}[t]
+\centering\caption{Fitted parameters over 60 races (mean $\pm$ std unless stated).}\label{tab:params}
+\begin{tabular}{lc}\toprule
+Quantity & Value\\\midrule
+Race length $N$ (laps) & $59.7\pm9.8$\\
+Fuel slope $\phi$ (s/lap) & $-0.061\pm0.022$\\
+Degradation $d_1$ (s/lap$^2$), median & $0.040$ (mean $0.052$)\\
+Pit loss $P$ (s) & $22.7\pm2.6$\\
+Tyre-life limit $L_{\max}$ (laps) & $37\pm10$\\
+SC pit-loss ratio $\rho$ & 0.83\\
+SC start prob.\ $p$ / mean duration & 0.013 / 5.2 laps\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Solver comparison}
+\begin{table}[t]
+\centering\caption{Solvers on the deterministic problem, 60 races.}\label{tab:solvers}
+\begin{tabular}{lccc}\toprule
+Solver & Optimal? & Mean time (ms) & Gap\\\midrule
+DP & exact & 3.2 & 0\\
+MILP (HiGHS) & exact & 130 & 0\\
+GA (3 seeds) & heuristic & 80 & 0.013\% (hit rate 98.9\%)\\\bottomrule
+\end{tabular}
+\end{table}
+DP and MILP agree to a maximum absolute difference of $9.7\times10^{-11}$\,s, which validates both implementations (Table~\ref{tab:solvers}). The GA reaches the optimum in 98.9\% of runs with a mean gap of 0.013\%, but offers no optimality certificate and needs 25$\times$ more time than DP. Fig.~\ref{fig:scaling}(a) shows that DP and MDP scale gently with the horizon, the MILP grows fastest (2.6\,s at 200 laps; the arc count is quadratic in $N$ without the $L_{\max}$ cap), and the GA time is dominated by its fixed budget. For this problem class the specialised DP is the right tool.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{fig_example.pdf}
+\caption{Example race (Spain 2024). (a) Cost of a one-stop plan versus stop lap; (b) two-stop cost surface with the optimum starred; (c) extra cost of $k$ stops relative to the best $k$.}\label{fig:example}
+\end{figure}
+
+\subsection{Value of reacting to safety cars}
+Table~\ref{tab:mc} gives expected costs (tyre loss plus pit loss, in seconds, mean over races). The SC-aware open-loop plan improves on the deterministic plan by only 0.0004\,s: with SC probability $0.013$ per lap, shifting stop laps barely changes the expected stop cost. Reacting, however, matters more: the MDP policy saves 0.21\,s per race on average (maximum 0.91\,s) over the best open-loop plan, since it can pit immediately when an SC appears. Fig.~\ref{fig:sens} shows that the gain grows with the SC rate (1.6\,s at $16\times$ the historical rate) and with the SC discount $1-\rho$ (8.5\,s at $\rho=0.5$ and $16\times$ the rate, none when $\rho=1$). The MDP value matches the Monte-Carlo mean of its own policy on every race (largest difference 0.02\,s, mean $-0.002$\,s), a consistency check of the implementation. In practice the SC discount depends on the gap to the cars ahead, which we do not model; the estimate $\rho=0.83$ is therefore a field-average that probably understates the benefit for the cars that are well placed.
+
+\begin{table}[t]
+\centering\caption{Expected race cost (s, mean over 60 races, 20k SC scenarios).}\label{tab:mc}
+\begin{tabular}{lc}\toprule
+Strategy & Cost (s)\\\midrule
+MDP (adaptive) & 70.44\\
+SC-aware open loop & 70.65\\
+Deterministic DP plan, open loop & 70.65\\
+Fixed one-stop (mid-race) & 73.25\\
+Fixed two-stop (thirds) & 78.02\\
+Winner's actual stops (replayed) & 83.68\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{fig_sens.pdf}
+\caption{Sensitivity. (a),(b) Mean expected gain of the MDP over the deterministic and SC-aware open-loop plans as a function of SC rate multiplier and SC pit-loss ratio. (c) Optimal number of stops versus pit loss for one race.}\label{fig:sens}
+\end{figure}
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{fig_scaling.pdf}
+\caption{(a) Solver runtime versus horizon on synthetic races. (b) MDP policy for Spain 2024: minimum tyre age at which the policy stops, with and without an active SC. (c) Fitted $d_1$ against race length.}\label{fig:scaling}
+\end{figure}
+
+\subsection{Comparison with real strategies and limits of the model}
+The model-optimal plan has 1.3 stops on average, whereas winners made 2.0; the number of stops agrees in only 57\% of races (Fig.~\ref{fig:gain}b), and the model prefers fewer stops almost everywhere. Replaying the winners' plans under the model costs 13.2\,s more than the MDP on average (median 5.9\,s, with large outliers of up to 125\,s in races with red flags or long late stints). \emph{These numbers must not be read as a claim that teams are 13\,s suboptimal.} The model omits several things that the real problem contains: tyre compounds with different grip and wear (the two-compound rule forces softer, shorter stints), the undercut and track position, traffic, and the changing fuel load on wear. Because compound is not in the data, the pooled degradation is an average over compounds, which biases it low and thus favours long stints and fewer stops. The sensitivity of the number of stops to the pit loss (Fig.~\ref{fig:sens}c, a step from 1 stop at $P\ge 30$\,s to 4 at $P=8$\,s) shows the same direction: the result is only as good as the cost parameters.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{fig_gain.pdf}
+\caption{(a) Model-predicted time gain of the MDP over the winner's actual strategy. (b) Winner's actual number of stops versus the model-optimal number.}\label{fig:gain}
+\end{figure}
+
+\section{Conclusion and Limitations}
+We turned pit-stop strategy into an optimisation problem whose structure determines the method: a convex QP for the tyre model, an exactly solvable shortest-path problem for the deterministic plan, and a small MDP for safety cars. DP matches the MILP to numerical precision and is about 30$\times$ faster (median), the GA is accurate but uncertified, and an adaptive SC policy beats the best fixed plan by 0.2\,s per race at historical rates and more when SCs are frequent.
+
+\textbf{Limitations.} (1) No tyre-compound data, so one pooled degradation curve is used and the two-compound rule is approximated by $k\ge1$; this is the main reason the model under-predicts the number of stops. (2) A single car is optimised in isolation: no traffic, undercut, or competitor reactions (a game-theoretic extension). (3) SC occurrence is homogeneous in time and independent of the track, and the SC pit discount is a field average. (4) Parameters are fitted and evaluated on the same races (in-sample), and wet races are excluded. (5) The gains are model-predicted, not observed; validating them would need compound-level data and a race simulator. Future work: compound-aware stint costs (a multi-class DP), parameter uncertainty (robust or stochastic programming), and a two-player model of competing teams.
+
+\section*{Code availability}
+All results: \texttt{python run\_all.py} (see repository README).
+
+\begin{thebibliography}{99}
+\bibitem{bekker2009} J.~Bekker and W.~Lotz, ``Planning Formula One race strategies using discrete-event simulation,'' \emph{J.\ Oper.\ Res.\ Soc.}, vol.~60, no.~7, pp.~952--961, 2009.
+\bibitem{heilmeier2020mc} A.~Heilmeier, M.~Graf, J.~Betz, and M.~Lienkamp, ``Application of Monte Carlo methods to consider probabilistic effects in a race simulation for circuit motorsport,'' \emph{Appl.\ Sci.}, vol.~10, no.~12, 4229, 2020.
+\bibitem{heilmeier2020vse} A.~Heilmeier, A.~Thomaser, M.~Graf, and J.~Betz, ``Virtual strategy engineer: Using artificial neural networks for making race strategy decisions in circuit motorsport,'' \emph{Appl.\ Sci.}, vol.~10, no.~21, 7805, 2020.
+\bibitem{tulabandhula2014} T.~Tulabandhula and C.~Rudin, ``Tire changes, fresh air, and yellow flags: Challenges in predictive analytics for professional racing,'' \emph{Big Data}, vol.~2, no.~2, pp.~97--112, 2014.
+\bibitem{bellman1957} R.~Bellman, \emph{Dynamic Programming}. Princeton Univ.\ Press, 1957.
+\bibitem{puterman1994} M.~L. Puterman, \emph{Markov Decision Processes: Discrete Stochastic Dynamic Programming}. Wiley, 1994.
+\bibitem{bertsekas2017} D.~P. Bertsekas, \emph{Dynamic Programming and Optimal Control}, 4th~ed. Athena Scientific, 2017.
+\bibitem{goldberg1989} D.~E. Goldberg, \emph{Genetic Algorithms in Search, Optimization and Machine Learning}. Addison-Wesley, 1989.
+\bibitem{huangfu2018} Q.~Huangfu and J.~A.~J. Hall, ``Parallelizing the dual revised simplex method,'' \emph{Math.\ Program.\ Comput.}, vol.~10, pp.~119--142, 2018.
+\bibitem{virtanen2020} P.~Virtanen \emph{et al.}, ``SciPy 1.0: Fundamental algorithms for scientific computing in Python,'' \emph{Nat.\ Methods}, vol.~17, pp.~261--272, 2020.
+\bibitem{boyd2004} S.~Boyd and L.~Vandenberghe, \emph{Convex Optimization}. Cambridge Univ.\ Press, 2004.
+\end{thebibliography}
+
+\end{document}
