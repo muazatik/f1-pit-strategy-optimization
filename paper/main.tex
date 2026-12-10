@@ -4,6 +4,7 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{cite}
+\usepackage{url}
 \graphicspath{{figures/}{./}{../figures/}}
 \DeclareMathOperator*{\argmin}{arg\,min}
 
@@ -150,7 +151,7 @@ We turned pit-stop strategy into an optimisation problem whose structure determi
 \textbf{Limitations.} (1) No tyre-compound data, so one pooled degradation curve is used and the two-compound rule is approximated by $k\ge1$; this is the main reason the model under-predicts the number of stops. (2) A single car is optimised in isolation: no traffic, undercut, or competitor reactions (a game-theoretic extension). (3) SC occurrence is homogeneous in time and independent of the track, and the SC pit discount is a field average. (4) Parameters are fitted and evaluated on the same races (in-sample), and wet races are excluded. (5) The gains are model-predicted, not observed; validating them would need compound-level data and a race simulator. Future work: compound-aware stint costs (a multi-class DP), parameter uncertainty (robust or stochastic programming), and a two-player model of competing teams.
 
 \section*{Code availability}
-All results: \texttt{python run\_all.py} (see repository README).
+Code, data instructions and results: \url{https://github.com/muazatik/f1-pit-strategy-optimization}.
 
 \begin{thebibliography}{99}
 \bibitem{bekker2009} J.~Bekker and W.~Lotz, ``Planning Formula One race strategies using discrete-event simulation,'' \emph{J.\ Oper.\ Res.\ Soc.}, vol.~60, no.~7, pp.~952--961, 2009.
